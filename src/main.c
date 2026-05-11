@@ -3,6 +3,15 @@
 #include "beacon.h"
 #include "common.h"
 
+/*
+    Global variables
+*/ 
+int g_action = 0; 
+
+
+/* 
+    Retrieve drive letter
+*/
 CHAR VolumeGetDriveLetter(LPCWSTR symLink) {
     // Strip "\\?\" prefix
     LPCWSTR dosName = (symLink[0]==L'\\' && symLink[1]==L'\\' && symLink[2]==L'?' && symLink[3]==L'\\') ? symLink + 4 : symLink;
@@ -27,6 +36,9 @@ CHAR VolumeGetDriveLetter(LPCWSTR symLink) {
     return '?';
 }
 
+/*
+    Retrieve VID and PID
+*/ 
 VOID ParseDevicePath(LPCWSTR devicePath, PWORD vid, PWORD pid) {
     *vid = 0;
     *pid = 0;
@@ -60,6 +72,72 @@ VOID ParseDevicePath(LPCWSTR devicePath, PWORD vid, PWORD pid) {
     }
 }
 
+/* 
+    Retrieve drive directory contents
+*/
+VOID PrintVolumeContents(LPCSTR path) {
+    WCHAR patternW[MAX_PATH];
+    INT i = 0;
+    while (path[i] && i < MAX_PATH - 2) { patternW[i] = (WCHAR)path[i]; i++; }
+    patternW[i++] = L'*';
+    patternW[i]   = L'\0';
+
+    BeaconPrintf(CALLBACK_OUTPUT, "\n%-5s   %-25s%-15s%s\n%-5s   %-25s%-15s%s\n", path, "Flags", "Last modified",  "Size", "Name", "-----", "-------------",  "----", "----");
+
+    DWORD fileCount = 0, dirCount = 0;
+    WIN32_FIND_DATAW findData;
+    HANDLE hFind;
+
+    for (INT pass = 0; pass < 2; pass++) {
+        hFind = KERNEL32$FindFirstFileW(patternW, &findData);
+        if (hFind == INVALID_HANDLE_VALUE)
+            continue;
+
+        while (TRUE) {
+            BOOL isDir = (findData.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+            BOOL isDot = findData.cFileName[0] == L'.' && (findData.cFileName[1] == L'\0' || (findData.cFileName[1] == L'.' && findData.cFileName[2] == L'\0'));
+
+            if (!isDot && ((pass == 0) == (isDir != 0))) {
+                DWORD attrs = findData.dwFileAttributes;
+                CHAR flags[6] = {
+                    isDir                             ? 'd' : '-',
+                    (attrs & FILE_ATTRIBUTE_ARCHIVE)  ? 'a' : '-',
+                    (attrs & FILE_ATTRIBUTE_READONLY) ? 'r' : '-',
+                    (attrs & FILE_ATTRIBUTE_HIDDEN)   ? 'h' : '-',
+                    (attrs & FILE_ATTRIBUTE_SYSTEM)   ? 's' : '-',
+                    '\0'
+                };
+
+                FILETIME localFt;
+                SYSTEMTIME st;
+                KERNEL32$FileTimeToLocalFileTime(&findData.ftLastWriteTime, &localFt);
+                KERNEL32$FileTimeToSystemTime(&localFt, &st);
+
+                CHAR name[MAX_PATH * 4];
+                KERNEL32$WideCharToMultiByte(CP_UTF8, 0, findData.cFileName, -1, name, sizeof(name) - 1, NULL, NULL);
+                name[sizeof(name) - 1] = '\0';
+
+                if (isDir) {
+                    BeaconPrintf(CALLBACK_OUTPUT, "%-5s   %02d/%02d/%04d %02d:%02d:%02d      %-15s%s\n", flags, st.wDay, st.wMonth, st.wYear, st.wHour, st.wMinute, st.wSecond, "<DIR>", name);
+                    dirCount++;
+                } else {
+                    BeaconPrintf(CALLBACK_OUTPUT, "%-5s   %02d/%02d/%04d %02d:%02d:%02d      %-15lu%s\n", flags, st.wDay, st.wMonth, st.wYear, st.wHour, st.wMinute, st.wSecond, findData.nFileSizeLow, name);
+                    fileCount++;
+                }
+            }
+
+            if (!KERNEL32$FindNextFileW(hFind, &findData))
+                break;
+        }
+        KERNEL32$FindClose(hFind);
+    }
+
+    BeaconPrintf(CALLBACK_OUTPUT, "\n%lu file(s)\n%lu dir(s)\n", fileCount, dirCount);
+}
+
+/* 
+    Regular USB device callback function
+*/
 DWORD CALLBACK UsbNotifyCallback(HCMNOTIFICATION hNotify, PVOID context, CM_NOTIFY_ACTION action, PCM_NOTIFY_EVENT_DATA eventData, DWORD eventDataSize) {
     LPCWSTR symLink = eventData->u.DeviceInterface.SymbolicLink;
     WORD vid = 0, pid = 0;
@@ -89,6 +167,9 @@ DWORD CALLBACK UsbNotifyCallback(HCMNOTIFICATION hNotify, PVOID context, CM_NOTI
     return ERROR_SUCCESS;
 }
 
+/*
+    USB drive/volume callback function
+*/
 DWORD CALLBACK VolumeNotifyCallback(HCMNOTIFICATION hNotify, PVOID context, CM_NOTIFY_ACTION action, PCM_NOTIFY_EVENT_DATA eventData, DWORD eventDataSize) {
     if (action != CM_NOTIFY_ACTION_DEVICEINTERFACEARRIVAL)
         return ERROR_SUCCESS;
@@ -100,6 +181,12 @@ DWORD CALLBACK VolumeNotifyCallback(HCMNOTIFICATION hNotify, PVOID context, CM_N
     KERNEL32$GetVolumeInformationA(rootPath, volumeName, MAX_PATH, NULL, NULL, NULL, NULL, 0);
     BeaconPrintf(CALLBACK_OUTPUT, "[+] USB Volume Connected:\n\tDrive Letter : %c:\\\n\tVolume Name  : %s\n", driveLetter, volumeName);
     
+    // Action = 1: List drive directory contents
+    if(g_action == 1 ){
+        BeaconPrintf(CALLBACK_OUTPUT, "\n[*] Action: Listing files and directories in %s\n", rootPath); 
+        PrintVolumeContents(rootPath); 
+    } 
+
     BeaconWakeup();
     return ERROR_SUCCESS;
 }
@@ -109,7 +196,11 @@ DWORD CALLBACK VolumeNotifyCallback(HCMNOTIFICATION hNotify, PVOID context, CM_N
 */
 VOID go(char* args, int argc) {
 
+    datap parser; 
     HANDLE hStop = BeaconGetStopJobEvent();
+
+    BeaconDataParse(&parser, args, argc); 
+    g_action = BeaconDataInt(&parser); 
 
     // Register notification handler for generic USB devices
     CM_NOTIFY_FILTER usbFilter;
