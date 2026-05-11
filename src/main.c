@@ -135,25 +135,61 @@ VOID PrintVolumeContents(LPCSTR path) {
     BeaconPrintf(CALLBACK_OUTPUT, "\n%lu file(s)\n%lu dir(s)\n", fileCount, dirCount);
 }
 
-/* 
+/*
+    Retrieve human-readable type of connected USB device
+*/
+VOID GetDeviceDescription(LPCWSTR symLink, LPSTR descOut, DWORD maxLen) {
+    // Strip "\\?\" prefix
+    LPCWSTR src = (symLink[0]==L'\\' && symLink[1]==L'\\' && symLink[2]==L'?' && symLink[3]==L'\\') ? symLink + 4 : symLink;
+
+    WCHAR instanceId[MAX_PATH];
+    DWORD j = 0;
+    while (src[j] && j < MAX_PATH - 1) {
+        if (src[j] == L'#' && src[j+1] == L'{') break;
+        instanceId[j] = (src[j] == L'#') ? L'\\' : src[j];
+        j++;
+    }
+    instanceId[j] = L'\0';
+
+    DEVINST devInst;
+    if (CFGMGR32$CM_Locate_DevNodeW(&devInst, instanceId, CM_LOCATE_DEVNODE_NORMAL) != CR_SUCCESS) {
+        descOut[0] = '\0';
+        return;
+    }
+
+    WCHAR descW[MAX_PATH];
+    ULONG len = sizeof(descW);
+    if (CFGMGR32$CM_Get_DevNode_Registry_PropertyW(devInst, CM_DRP_DEVICEDESC, NULL, descW, &len, 0) != CR_SUCCESS) {
+        descOut[0] = '\0';
+        return;
+    }
+
+    KERNEL32$WideCharToMultiByte(CP_UTF8, 0, descW, -1, descOut, maxLen - 1, NULL, NULL);
+    descOut[maxLen - 1] = '\0';
+}
+
+/*
     Regular USB device callback function
 */
 DWORD CALLBACK UsbNotifyCallback(HCMNOTIFICATION hNotify, PVOID context, CM_NOTIFY_ACTION action, PCM_NOTIFY_EVENT_DATA eventData, DWORD eventDataSize) {
     LPCWSTR symLink = eventData->u.DeviceInterface.SymbolicLink;
     WORD vid = 0, pid = 0;
     ParseDevicePath(symLink, &vid, &pid);
-
+    
     switch(action){
         case CM_NOTIFY_ACTION_DEVICEINTERFACEARRIVAL:
             CHAR path[MAX_PATH];
+            CHAR desc[MAX_PATH];
+            
             INT i = 0;
-            while (symLink[i] && i < MAX_PATH - 1) { 
-                path[i] = (CHAR)symLink[i]; i++; 
+            while (symLink[i] && i < MAX_PATH - 1) {
+                path[i] = (CHAR)symLink[i]; i++;
             }
             path[i] = '\0';
             
-            BeaconPrintf(CALLBACK_OUTPUT, "[+] USB Device Connected:\n\tVID  : %04X\n\tPID  : %04X\n\tPath : %s\n", vid, pid, path);
-            break; 
+            GetDeviceDescription(symLink, desc, MAX_PATH);
+            BeaconPrintf(CALLBACK_OUTPUT, "[+] USB Device Connected:\n\tVID  : %04X\n\tPID  : %04X\n\tType : %s\n\tPath : %s\n", vid, pid, desc, path);
+            break;
 
         case CM_NOTIFY_ACTION_DEVICEINTERFACEREMOVAL:
             BeaconPrintf(CALLBACK_OUTPUT, "[-] USB Device Disconnected:\n\tVID  : %04X\n\tPID  : %04X\n", vid, pid);
