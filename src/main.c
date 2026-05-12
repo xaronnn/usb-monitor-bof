@@ -198,7 +198,7 @@ VOID PutFile(LPCSTR rootPath, LPCSTR fileName, char *contents, int contentsLen, 
     if (hidden)
         KERNEL32$SetFileAttributesA(fullPath, FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM);
 
-    BeaconPrintf(CALLBACK_OUTPUT, "[+] File dropped: %s (%lu bytes)\n", fullPath, written);
+    BeaconPrintf(CALLBACK_OUTPUT, "[+] File created: %s (%lu bytes)\n", fullPath, written);
 }
 
 /*
