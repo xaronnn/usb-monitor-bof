@@ -1,7 +1,5 @@
 import conquest
 import os.path
-import re
-import struct
 
 ASYNC_DLL = conquest.resources_root() + "/async-bof-loader/dist/async-bof.dll"
 EXPORT_FUNC = "Run"
