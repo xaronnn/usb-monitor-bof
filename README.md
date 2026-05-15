@@ -57,7 +57,7 @@ IconIndex=11
 When a victim opens the URL file, a request is made to an attacker-controlled system which leaks the NetNTLMv2 hash for cracking or relaying. 
 
 
-> [!Caution] OPSEC Considerations
+> [!Caution]
 > The URL coercion file is not designed to be stealthy and will raise suspicion when clicked, as it notifies the victim that the destination `\\<target>\share` could not be reached. Consider using zero-click forced authentication exploits that trigger the hash leak automatically when the file explorer opens the USB drive instead of this proof-of-concept.  
 
 ![USB monitor](./assets/usb-monitor.png)
